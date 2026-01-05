@@ -1,0 +1,3 @@
+#name	url	type	value
+IsoSpec	git@github.com:MatteoLacki/IsoSpec.git	branch	main
+kilograms	git@github.com:MatteoLacki/kilograms.git	commit	b9f01a4ac697d92150c51d634007707a03f7ca9f
