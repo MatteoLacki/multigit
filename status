@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "==> Main repo status"
+git status -sb
+
+BASE="git"
+
+for repo in "$BASE"/*; do
+    if [[ -d "$repo/.git" ]]; then
+        echo
+        echo "==> Status for $repo"
+        (
+            cd "$repo"
+            git status -sb
+        )
+    fi
+done

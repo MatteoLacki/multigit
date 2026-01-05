@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+
+echo "==> Updating main repo"
+git pull --ff-only
+
+
+BASE="git"
+
+for repo in "$BASE"/*; do
+    if [[ -d "$repo/.git" ]]; then
+        echo "==> Updating $repo"
+        (
+            cd "$repo"
+            git pull --ff-only
+        )
+    fi
+done

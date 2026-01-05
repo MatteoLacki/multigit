@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "==> Pushing main repo"
+git push
+
+BASE="git"
+
+for repo in "$BASE"/*; do
+    if [[ -d "$repo/.git" ]]; then
+        echo "==> Pushing $repo"
+        (
+            cd "$repo"
+            git push
+        )
+    fi
+done
