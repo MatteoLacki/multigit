@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+#######################################
+# Defaults
+#######################################
+GIT_ROOT="git"
+
+#######################################
+# Determine mode from invocation name
+#######################################
+PROG="$(basename "$0")"
+
+case "$PROG" in
+  git_freeze|get_commits)
+    MODE="commit"
+    ;;
+  get_branches)
+    MODE="branch"
+    ;;
+  *)
+    MODE="unknown"
+    ;;
+esac
+
+#######################################
+# Usage
+#######################################
+usage() {
+  cat <<EOF
+Usage:
+  git_freeze OUTPUT.tsv [--git-root DIR]
+  get_commits OUTPUT.tsv [--git-root DIR]
+  get_branches OUTPUT.tsv [--git-root DIR]
+
+Behavior:
+  git_freeze   → record commit hashes
+  get_commits  → record commit hashes
+  get_branches → record branch names
+
+Default git root: ./git
+EOF
+  exit 1
+}
+
+#######################################
+# Parse arguments
+#######################################
+OUT=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --git-root)
+      GIT_ROOT="$2"
+      shift 2
+      ;;
+    -*)
+      usage
+      ;;
+    *)
+      OUT="$1"
+      shift
+      ;;
+  esac
+done
+
+[[ "$MODE" == "unknown" ]] && usage
+[[ -z "$OUT" ]] && usage
+
+GIT_ROOT="$(realpath "$GIT_ROOT")"
+#######################################
+# Header
+#######################################
+{
+  echo -e "#name\turl\ttype\tvalue"
+} > "$OUT"
+
+#######################################
+# Scan repositories
+#######################################
+
+for repo_dir in "$GIT_ROOT"/*; do
+  [[ -d "$repo_dir/.git" ]] || continue
+
+  name="$(basename "$repo_dir")"
+
+  url="$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
+  if [[ -z "$url" ]]; then
+    echo "Skipping $name (no origin remote)" >&2
+    continue
+  fi
+
+  case "$MODE" in
+    commit)
+      commit="$(git -C "$repo_dir" rev-parse HEAD)"
+      echo -e "${name}\t${url}\tcommit\t${commit}" >> "$OUT"
+      ;;
+    branch)
+      branch="$(git -C "$repo_dir" symbolic-ref --quiet --short HEAD || true)"
+      if [[ -z "$branch" ]]; then
+        echo "Skipping $name (detached HEAD)" >&2
+        continue
+      fi
+      echo -e "${name}\t${url}\tbranch\t${branch}" >> "$OUT"
+      ;;
+  esac
+done
+
+echo "Snapshot written to $OUT"
