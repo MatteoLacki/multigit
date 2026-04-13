@@ -1,19 +1,119 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-
-echo "==> Updating main repo"
-git pull --ff-only
-
-
 BASE="git"
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu || echo 1)"
+JOBS=$(( JOBS > 8 ? 8 : JOBS ))
+TMPDIR="$(mktemp -d)"
+cleanup() {
+    rm -rf "$TMPDIR"
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<EOF
+Usage: $0 [-j JOBS]
+
+Pull main repo and repos under ./git in parallel.
+
+Options:
+  -j JOBS    Number of parallel jobs (default: min(8, CPU cores))
+EOF
+    exit 1
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -j)
+            JOBS="$2"
+            shift 2
+            ;;
+        -*)
+            usage
+            ;;
+        *)
+            usage
+            ;;
+    esac
+done
+
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: JOBS must be positive integer" >&2
+    exit 1
+fi
+
+labels=()
+pids=()
+
+pull_repo() {
+    local label="$1"
+    local idx="$2"
+    local exit_code=0
+    local failure_file="$TMPDIR/failure.$idx"
+
+    echo "==> Updating $label"
+
+    if [[ "$label" == "main repo" ]]; then
+        git pull --ff-only || exit_code=$?
+    else
+        (
+            cd "$label"
+            git pull --ff-only
+        ) || exit_code=$?
+    fi
+
+    if (( exit_code != 0 )); then
+        printf '%s (exit %s)\n' "$label" "$exit_code" > "$failure_file"
+    fi
+}
+
+start_pull() {
+    local label="$1"
+    local idx="${#labels[@]}"
+
+    labels+=("$label")
+    pull_repo "$label" "$idx" &
+    pids+=("$!")
+}
+
+wait_for_slot() {
+    while (( ${#pids[@]} >= JOBS )); do
+        local active_pids=()
+        wait -n || true
+        for pid in "${pids[@]}"; do
+            if kill -0 "$pid" 2>/dev/null; then
+                active_pids+=("$pid")
+            fi
+        done
+        pids=("${active_pids[@]}")
+    done
+}
+
+start_pull "main repo"
 
 for repo in "$BASE"/*; do
     if [[ -d "$repo/.git" ]]; then
-        echo "==> Updating $repo"
-        (
-            cd "$repo"
-            git pull --ff-only
-        )
+        wait_for_slot
+        start_pull "$repo"
     fi
 done
+
+for pid in "${pids[@]}"; do
+    wait "$pid" || true
+done
+
+failures=()
+for idx in "${!labels[@]}"; do
+    if [[ -f "$TMPDIR/failure.$idx" ]]; then
+        failures+=("$(<"$TMPDIR/failure.$idx")")
+    fi
+done
+
+if (( ${#failures[@]} > 0 )); then
+    echo
+    echo "Pull failed for ${#failures[@]} entr$( (( ${#failures[@]} == 1 )) && echo y || echo ies ):"
+    for failure in "${failures[@]}"; do
+        echo "  - $failure"
+    done
+    exit 1
+fi
